@@ -15,17 +15,23 @@ function linkify(text){
   if(!match)return esc(part);
   const [target,display]=match[1].split(/\|(.*)/s);
   const name=target.trim(),label=(display===undefined?name:display.trim());
+  let url=null;
+  if(name.startsWith('wiki:')){const dest=name.slice(5).trim();if(/^https?:\/\//i.test(dest)){try{const u=new URL(dest);if(/(^|\.)wikipedia\.org$/i.test(u.hostname))url=u.href}catch{}}else if(dest)url='https://ja.wikipedia.org/wiki/'+encodeURIComponent(dest.replace(/ /g,'_'));}
+  else if(/^https?:\/\//i.test(name)){try{url=new URL(name).href}catch{}}
+  if(url)return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-external="true">${esc(display===undefined?name.replace(/^wiki:/,''):label)}</a>`;
   const n=notes.find(x=>x.title===name);
   return `<a href="#" class="${n?'':'missing'}" data-link="${esc(name)}">${esc(label)}</a>`;
  }).join('');
 }
 function inline(text){return linkify(text).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>')}
 function tableCell(text){return String(text).split(/<br\s*\/?\s*>/i).map(part=>inline(part)).join('<br>')}
+function splitTableCells(line){return line.trim().replace(/^\|/,'').replace(/\|\s*$/,'').match(/(?:\[\[[^\]\n]+\]\]|[^|])*(?:\||$)/g).filter((v,i,a)=>v!==''||i<a.length-1).map(v=>v.replace(/\|$/,'').trim())}
+function encodeCell(v){return String(v).replace(/\r\n?/g,'\n').replace(/\n/g,'<br>').split(/(\[\[[^\]\n]+\]\])/g).map(x=>x.startsWith('[[')?x:x.replace(/\|/g,'｜')).join('')}
 function richParagraph(lines){
  const source=String(lines.join('\n')).replace(/\r\n?/g,'\n');
  const out=[];let paragraph=[];let table=[];let list=[];
  const flushParagraph=()=>{if(paragraph.some(x=>x.trim()))out.push(`<p>${inline(paragraph.join('\n').trim())}</p>`);paragraph=[]};
- const flushTable=()=>{if(!table.length)return;const rows=table.map(line=>line.trim().replace(/^\|/,'').replace(/\|\s*$/,'').split('|').map(x=>x.trim()));const sep=rows.length>1&&rows[1].every(x=>/^:?-{3,}:?$/.test(x));const data=sep?rows.filter((_,i)=>i!==1):rows;const width=data[0]?.length||0;if(width){out.push('<div class="wiki-table-scroll"><table class="wiki-table"><tbody>'+data.map((row,i)=>'<tr>'+Array.from({length:width},(_,j)=>row[j]||'').map(cell=>`<${i===0?'th':'td'}>${tableCell(cell)}</${i===0?'th':'td'}>`).join('')+'</tr>').join('')+'</tbody></table></div>')}else out.push(`<p>${inline(table.join('\n'))}</p>`);table=[]};
+ const flushTable=()=>{if(!table.length)return;const rows=table.map(line=>splitTableCells(line));const sep=rows.length>1&&rows[1].every(x=>/^:?-{3,}:?$/.test(x));const data=sep?rows.filter((_,i)=>i!==1):rows;const width=data[0]?.length||0;if(width){out.push('<div class="wiki-table-scroll"><table class="wiki-table"><tbody>'+data.map((row,i)=>'<tr>'+Array.from({length:width},(_,j)=>row[j]||'').map(cell=>`<${i===0?'th':'td'}>${tableCell(cell)}</${i===0?'th':'td'}>`).join('')+'</tr>').join('')+'</tbody></table></div>')}else out.push(`<p>${inline(table.join('\n'))}</p>`);table=[]};
  const flushList=()=>{
   if(!list.length)return;
   let html='<ul class="wiki-bullets">',nested=false,first=true;
@@ -62,9 +68,9 @@ function tools(n){return `<div class="tools"><span class="meta">文<small> A</sm
 function info(n){
  const lines=String(n.info||'').split(/\r?\n/);const entries=[];
  for(const raw of lines){const line=raw.trim();if(!line)continue;
-  const group=line.match(/^(?:【(.+?)】|\[\[(.+?)\]\]|#{2}\s+(.+))$/);
+  const group=line.match(/^(?:【(.+?)】|\[\[(?!wiki:|https?:)([^|]+?)\]\]|#{2}\s+(.+))$/);
   if(group){let groupText=(group[1]||group[2]||group[3]).trim(),color=null;const custom=groupText.match(/^#([0-9a-fA-F]{6})\|([\s\S]+)$/);if(custom){color='#'+custom[1];groupText=custom[2]}entries.push({group:groupText,color});continue}
-  const i=line.indexOf('：')>=0?line.indexOf('：'):line.indexOf(':');
+  const masked=line.replace(/\[\[[^\]\n]+\]\]/g,m=>' '.repeat(m.length));const i=masked.search(/[：:]/);
   if(i>0){
    entries.push({label:line.slice(0,i).trim(),value:line.slice(i+1).trim()});
   }else{
@@ -77,10 +83,20 @@ function info(n){
  return `<aside class="infobox">${n.showInfoTitle===false?'':`<div class="infobox-title">${inline(n.title)}</div>`}${n.image?`<img src="${esc(n.image)}" alt="${esc(n.title)}の画像">`:''}${entries.length?`<table><tbody>${entries.map(e=>e.group?`<tr class="infobox-group"${e.color?` style="--group-color:${esc(e.color)}"`:""}><th colspan="2">${inline(e.group)}</th></tr>`:`<tr><th>${inline(e.label)}</th><td>${e.value.split('\n').map(part=>inline(part)).join('<br>')}</td></tr>`).join('')}</tbody></table>`:''}</aside>`
 }
 function splitLegacy(body){const lines=String(body||'').split(/\r?\n/),lead=[],items=[];let current=null;for(const line of lines){const m=line.match(/^\s*==\s*(.*?)\s*==\s*$/);if(m){current={heading:m[1],text:''};items.push(current)}else if(current)current.text+=(current.text?'\n':'')+line;else lead.push(line)}return {lead:lead.join('\n').trim(),items}}
+function openLinkEditor(area){
+ const st=area.selectionStart,en=area.selectionEnd,selected=area.value.slice(st,en);
+ const modal=document.createElement('div');modal.className='table-modal';modal.style.zIndex='40';
+ modal.innerHTML=`<div class="table-dialog" role="dialog" aria-modal="true"><form><strong>リンクを追加</strong><label class="field">リンクの種類</label><select class="input" name="kind"><option value="internal">Wiki Memo内の記事</option><option value="wiki">Wikipediaの記事</option><option value="external">その他のWebサイト</option></select><label class="field" id="link-dest-label">リンク先の記事名</label><input class="input" name="dest" required><label class="field">表示名（自由入力）</label><input class="input" name="label" placeholder="省略するとリンク先を表示"><p class="hint">外部サイトは別画面で開きます。</p><div class="actions"><button type="button" class="btn" data-close>キャンセル</button><button class="btn primary" type="submit">リンクを追加</button></div></form></div>`;
+ document.body.appendChild(modal);const form=modal.querySelector('form'),kind=form.elements.kind,dest=form.elements.dest,label=form.elements.label;dest.value=selected;label.value=selected;
+ kind.onchange=()=>{modal.querySelector('#link-dest-label').textContent=kind.value==='external'?'リンク先URL':'リンク先の記事名'+(kind.value==='wiki'?' またはWikipedia URL':'');};
+ modal.querySelector('[data-close]').onclick=()=>modal.remove();
+ form.onsubmit=e=>{e.preventDefault();let d=dest.value.trim(),l=label.value.trim();if(!d||/[|\]\n]/.test(d)||/[\]\n]/.test(l)){toast('リンク先・表示名を確認してください');return}if(kind.value==='external'||(kind.value==='wiki'&&/^https?:/i.test(d))){try{const u=new URL(d);if(!['http:','https:'].includes(u.protocol)||(kind.value==='wiki'&&!/(^|\.)wikipedia\.org$/i.test(u.hostname)))throw Error();d=u.href}catch{toast('有効なURLを入力してください');return}}if(kind.value==='wiki')d='wiki:'+d;area.setRangeText('[['+d+(l?'|'+l:'')+']]',st,en,'end');modal.remove();area.focus();};
+}
 function editorTools(){return `<div class="rich-toolbar global-tools"><button type="button" class="btn small" data-action="format-bold"><b>B</b> 太字</button><button type="button" class="btn small" data-action="format-link">🔗 記事リンク</button><span class="hint">文字を選択して使えます</span></div>`}
 function sectionInputs(items){return items.map((item,i)=>`<div class="section-editor"><div class="section-editor-head"><strong>見出し ${i+1}</strong><button type="button" class="btn small danger" data-action="remove-section">削除</button></div><label class="field">見出し名</label><input class="input section-heading" placeholder="例：歴史" value="${esc(item.heading)}"><label class="field">この見出しの本文</label><div class="rich-toolbar"><button type="button" class="btn small" data-action="bold" aria-label="選択した文字を太字にする"><b>B</b> 太字</button><button type="button" class="btn small" data-action="bullet">● 箇条書き</button><button type="button" class="btn small" data-action="subbullet">○ 小項目</button><button type="button" class="btn small" data-action="visual-table">▦ 表を編集</button><button type="button" class="btn small" data-action="format-link">🔗 リンク</button></div><textarea class="input section-text" rows="8" placeholder="ここに内容を入力">${esc(item.text)}</textarea></div>`).join('')}
 
-let tableEdit=null;
+let tableEdit=null,lastTableCell=null;
+document.addEventListener("focusin",e=>{if(e.target.matches("#table-grid textarea"))lastTableCell=e.target});
 function tableLines(text){
  const lines=text.split('\n');let groups=[],start=-1,end=-1;
  for(let i=0;i<lines.length;i++){
@@ -91,14 +107,14 @@ function tableLines(text){
 }
 function openTableEditor(area){
  const found=tableLines(area.value);
- const rows=found?found.raw.map(line=>line.trim().replace(/^\|/,'').replace(/\|\s*$/,'').split('|').map(v=>v.trim().replace(/<br\s*\/?\s*>/gi,'\n'))):[['項目1','項目2','項目3'],['','','']];
+ const rows=found?found.raw.map(line=>splitTableCells(line).map(v=>v.replace(/<br\s*\/?\s*>/gi,'\n'))):[['項目1','項目2','項目3'],['','','']];
  const separator=rows.length>1&&rows[1].every(x=>/^:?-{3,}:?$/.test(x));
  if(separator)rows.splice(1,1);
  const cols=Math.max(2,...rows.map(r=>r.length));
  rows.forEach(r=>{while(r.length<cols)r.push('')});
  tableEdit={area,found,rows};
  const modal=document.createElement('div');modal.className='table-modal';modal.id='table-modal';
- modal.innerHTML=`<div class="table-dialog" role="dialog" aria-modal="true" aria-label="表の編集"><div class="table-dialog-head"><div><strong>表を編集</strong><p>セルをタップして入力。改行キーでセル内改行できます。</p></div><button type="button" class="btn small" data-table="cancel">閉じる</button></div><div class="table-grid-wrap" id="table-grid-wrap"><div id="table-grid"></div></div><div class="table-controls"><button type="button" class="btn small" data-table="row">＋ 行</button><button type="button" class="btn small" data-table="column">＋ 列</button><button type="button" class="btn small" data-table="remove-row">－ 最終行</button><button type="button" class="btn small" data-table="remove-column">－ 最終列</button></div><p class="hint">1行目は見出し。リンクは [[記事名]]、太字は **文字** と入力できます。</p><div class="table-dialog-actions"><button type="button" class="btn" data-table="cancel">キャンセル</button><button type="button" class="btn primary" data-table="save">本文に反映</button></div></div>`;
+ modal.innerHTML=`<div class="table-dialog" role="dialog" aria-modal="true" aria-label="表の編集"><div class="table-dialog-head"><div><strong>表を編集</strong><p>セルをタップして入力。改行キーでセル内改行できます。</p></div><button type="button" class="btn small" data-table="cancel">閉じる</button></div><div class="table-grid-wrap" id="table-grid-wrap"><div id="table-grid"></div></div><div class="table-controls"><button type="button" class="btn small" data-table="link">🔗 リンク</button><button type="button" class="btn small" data-table="row">＋ 行</button><button type="button" class="btn small" data-table="column">＋ 列</button><button type="button" class="btn small" data-table="remove-row">－ 最終行</button><button type="button" class="btn small" data-table="remove-column">－ 最終列</button></div><p class="hint">1行目は見出し。リンクは [[記事名]]、太字は **文字** と入力できます。</p><div class="table-dialog-actions"><button type="button" class="btn" data-table="cancel">キャンセル</button><button type="button" class="btn primary" data-table="save">本文に反映</button></div></div>`;
  document.body.appendChild(modal);drawTableGrid();
 }
 function syncTableGrid(){
@@ -114,6 +130,7 @@ function drawTableGrid(){
 document.addEventListener('click',e=>{
  const btn=e.target.closest('[data-table]');if(!btn)return;
  const action=btn.dataset.table;if(!tableEdit)return;
+ if(action==='link'){const area=lastTableCell;if(area&&area.isConnected)openLinkEditor(area);else toast('先にセルを選択してください');return}
  if(action==='cancel'){document.getElementById('table-modal')?.remove();tableEdit=null;return}
  syncTableGrid();const rows=tableEdit.rows;
  if(action==='row')rows.push(Array(rows[0].length).fill(''));
@@ -121,7 +138,7 @@ document.addEventListener('click',e=>{
  if(action==='remove-row'&&rows.length>2)rows.pop();
  if(action==='remove-column'&&rows[0].length>2)rows.forEach(r=>r.pop());
  if(action==='save'){
-  const encode=v=>String(v).replace(/\r\n?/g,'\n').replace(/\n/g,'<br>').replace(/\|/g,'｜');
+  const encode=encodeCell;
   const lines=[rows[0],rows[0].map(()=>'---'),...rows.slice(1)].map(row=>'| '+row.map(encode).join(' | ')+' |');
   const newTable=lines.join('\n'),area=tableEdit.area,found=tableEdit.found;
   if(found){const all=area.value.split('\n');all.splice(found.start,found.end-found.start+1,newTable);area.value=all.join('\n')}
@@ -142,7 +159,7 @@ else if(page==='search'){const found=notes.filter(n=>(n.title+' '+n.body+' '+n.c
 else if(page==='categories'){const cats=[...new Set(notes.map(n=>n.category||'未分類'))];html=title('カテゴリ一覧')+(cats.map(c=>`<button class="category" data-category="${esc(c)}">${esc(c)}（${notes.filter(n=>(n.category||'未分類')===c).length}）</button>`).join('')||'<div class="empty">カテゴリはありません。</div>')}
 else if(page==='favorites'){html=title('お気に入り')+(notes.filter(n=>n.favorite).map(row).join('')||'<div class="empty">お気に入りの記事はまだありません。</div>')}
 else if(page==='edit'){const n=notes.find(x=>x.id===editingId),legacy=splitLegacy(n?.body),extras=n?.extras||{};html=title(n?'記事を編集':'新しい記事を作成')+`<form id="editor"><p class="notice">以下の入力欄に直接書いて保存できます。歴史・事業・役員などの見出しも個別に編集できます。</p>${editorTools()}<label class="field" for="title">記事タイトル *</label><input id="title" class="input" maxlength="150" required value="${esc(n?.title||'')}"><label class="field" for="description">短い説明</label><input id="description" class="input" maxlength="200" value="${esc(n?.description||'')}"><label class="field" for="category">カテゴリ</label><input id="category" class="input" maxlength="80" value="${esc(n?.category||'')}"><h2 class="edit-group-title">記事の紹介文</h2><textarea id="body" class="input" rows="5" placeholder="記事の最初に表示する説明文">${esc(legacy.lead)}</textarea><h2 class="edit-group-title">記事の見出しと内容</h2><p class="hint">各項目に直接入力してください。文字を選んで「太字」、表は「表を編集」でセルごとに入力できます。表のセル内で改行するには &lt;br&gt; を入力してください。不要な見出しは削除できます。</p><div id="section-editors">${sectionInputs(legacy.items.length?legacy.items:['歴史','事業','役員'].map(heading=>({heading,text:''})))}</div><button type="button" class="btn" data-action="add-section">＋ 見出しを追加</button><h2 class="edit-group-title">関連項目</h2><textarea id="related" class="input" rows="3" placeholder="1行に1記事。例：[[東京]]">${esc(extras.related||'')}</textarea><h2 class="edit-group-title">脚注</h2><textarea id="footnotes" class="input" rows="3" placeholder="1行に1件の参考資料や注釈">${esc(extras.footnotes||'')}</textarea><h2 class="edit-group-title">外部リンク</h2><textarea id="external" class="input" rows="3" placeholder="1行に1つURLを入力">${esc(extras.external||'')}</textarea><h2 class="edit-group-title">関連記事</h2><textarea id="relatedPages" class="input" rows="3" placeholder="関連記事のタイトルを1行に1件">${esc(extras.relatedPages||'')}</textarea><h2 class="edit-group-title">情報ボックス</h2><label class="info-title-toggle"><input id="show-info-title" type="checkbox" ${n?.showInfoTitle===false?'':'checked'}> 情報ボックスの上部に記事タイトルを表示する</label><p class="hint">チェックを外すと、画像の「〇〇〇〇」のようなタイトル欄を非表示にします。記事自体のタイトルは残ります。</p><label class="field" for="info">大項目と項目・内容</label><p class="hint">「＋ 黄色い大項目」で区切りを作り、各行に「項目：内容」を入力します。大項目は【プロフィール】のように記録されます。</p><div class="rich-toolbar"><button type="button" class="btn small" data-action="info-group">＋ 黄色い大項目</button><button type="button" class="btn small" data-action="info-row">＋ 項目と内容</button><button type="button" class="btn small" data-action="format-bold"><b>B</b> 太字</button><button type="button" class="btn small" data-action="format-link">🔗 リンク</button><label class="group-color-picker">大項目の色 <input id="group-color" type="color" value="#f1f43c" aria-label="大項目の背景色"></label></div><textarea id="info" class="input" rows="9" placeholder="【プロフィール】&#10;愛称：サンプル&#10;出身地：[[東京都]]&#10;【活動情報】&#10;職業：歌手">${esc(n?.info||'')}</textarea><label class="field" for="image">情報ボックスの画像</label><input id="image" class="input" type="file" accept="image/*">${n?.image?'<label><input type="checkbox" id="remove-image"> 既存の画像を削除する</label>':''}<div class="actions"><button class="btn primary" type="submit">記事を保存</button><button class="btn" type="button" data-action="cancel">キャンセル</button></div></form>`}
-else if(page==='settings'){html=title('設定')+`<h2 class="section-title">バックアップ</h2><p class="subtitle">記事数：${notes.length}件。データはこの端末のブラウザ内に保存されます。</p><div class="actions"><button class="btn" data-action="export">JSONバックアップを保存</button><button class="btn" data-action="import">バックアップから復元</button></div><div class="notice">復元すると現在の記事を置き換えます。更新前にはバックアップを保存してください。</div><h2 class="section-title">アプリについて</h2><p class="subtitle">Wiki Memo Ver.18 · ライトモード専用 · PWA対応</p>`}
+else if(page==='settings'){html=title('設定')+`<h2 class="section-title">バックアップ</h2><p class="subtitle">記事数：${notes.length}件。データはこの端末のブラウザ内に保存されます。</p><div class="actions"><button class="btn" data-action="export">JSONバックアップを保存</button><button class="btn" data-action="import">バックアップから復元</button></div><div class="notice">復元すると現在の記事を置き換えます。更新前にはバックアップを保存してください。</div><h2 class="section-title">アプリについて</h2><p class="subtitle">Wiki Memo Ver.19 · ライトモード専用 · PWA対応</p>`}
 main.innerHTML=html;window.scrollTo(0,0)}
 function related(n){const names=[...String(n.body+'\n'+(n.extras?.related||'')).matchAll(/\[\[([^\]]+)\]\]/g)].map(m=>m[1]).concat(listField(n.extras?.relatedPages));return notes.filter(x=>x.id!==n.id&&(names.includes(x.title)||(n.category&&x.category===n.category))).slice(0,4)}
 // Persist scroll positions in browser history so native iOS swipe-back restores the prior article.
@@ -167,10 +184,11 @@ function openArticle(id){go('article',true,id)}
 async function persist(n){await write(s=>s.put(n));await reload()}
 async function imageData(file){if(!file)return null;if(file.size>12*1024*1024)throw Error('画像は12MB以下を選んでください');const img=await createImageBitmap(file);const scale=Math.min(1,1000/Math.max(img.width,img.height));const canvas=document.createElement('canvas');canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);img.close();return canvas.toDataURL('image/jpeg',.78)}
 main.addEventListener('focusin',e=>{if(e.target.matches('#editor input:not([type=file]):not([type=color]),#editor textarea'))lastEditField=e.target});
-main.addEventListener('click',async e=>{const l=e.target.closest('[data-link]');if(l){e.preventDefault();const n=notes.find(x=>x.title===l.dataset.link);n?openArticle(n.id):newArticle(l.dataset.link);return}const r=e.target.closest('[data-open]');if(r){e.preventDefault();openArticle(r.dataset.open);return}const c=e.target.closest('[data-category]');if(c){showCategory(c.dataset.category);return}const b=e.target.closest('[data-action]');if(!b)return;try{const a=b.dataset.action;if(a==='info-group'||a==='info-row'){const area=$('#info');if(!area)return;const pos=area.selectionStart;const prefix=pos>0&&area.value[pos-1]!=='\n'?'\n':'';const insert=prefix+(a==='info-group'?'【'+$('#group-color').value+'|新しい大項目】\n':'項目名：内容\n');area.setRangeText(insert,pos,area.selectionEnd,'end');area.focus();}else if(a==='format-bold'||a==='format-link'){
+main.addEventListener('click',async e=>{if(e.target.closest('[data-external]')){e.stopPropagation();return}const l=e.target.closest('[data-link]');if(l){e.preventDefault();const n=notes.find(x=>x.title===l.dataset.link);n?openArticle(n.id):newArticle(l.dataset.link);return}const r=e.target.closest('[data-open]');if(r){e.preventDefault();openArticle(r.dataset.open);return}const c=e.target.closest('[data-category]');if(c){showCategory(c.dataset.category);return}const b=e.target.closest('[data-action]');if(!b)return;try{const a=b.dataset.action;if(a==='info-group'||a==='info-row'){const area=$('#info');if(!area)return;const pos=area.selectionStart;const prefix=pos>0&&area.value[pos-1]!=='\n'?'\n':'';const insert=prefix+(a==='info-group'?'【'+$('#group-color').value+'|新しい大項目】\n':'項目名：内容\n');area.setRangeText(insert,pos,area.selectionEnd,'end');area.focus();}else if(a==='format-bold'||a==='format-link'){
  const area=(document.activeElement?.matches('#editor input:not([type=file]):not([type=color]),#editor textarea')?document.activeElement:lastEditField);
  if(!area||!area.isConnected){toast('先に編集したい入力欄をタップしてください');return}
  const st=area.selectionStart,en=area.selectionEnd,selected=area.value.slice(st,en);
+ if(a==='format-link'){openLinkEditor(area);return}
  const insert=a==='format-bold'?'**'+(selected||'太字')+'**':'[['+(selected||'記事名')+']]';
  area.setRangeText(insert,st,en,'select');area.focus();
  }else if(a==='bullet'||a==='subbullet'){
